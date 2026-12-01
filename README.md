@@ -43,6 +43,7 @@ and on Civit.ai [https://civitai.com/user/chandro/models](https://civitai.com/us
 
 ### Minimum
 
+* Python 3.11 or later and an NVIDIA driver compatible with the pinned PyTorch CUDA 13.2 build
 * A system capable of running inference on Stable Diffusion XL
 * Hard disk space(7GB\*(population_size+initial_population))
 
