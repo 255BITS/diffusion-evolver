@@ -45,6 +45,7 @@ and on Civit.ai [https://civitai.com/user/chandro/models](https://civitai.com/us
 
 * Python 3.11 or later and an NVIDIA driver compatible with the pinned PyTorch CUDA 13.2 build
 * A system capable of running inference on Stable Diffusion XL
+* Enough host RAM to initialize the model and read its safetensors checkpoint. The loader uses standard PyTorch initialization without Accelerate.
 * Hard disk space(7GB\*(population_size+initial_population))
 
 ### Recommended
