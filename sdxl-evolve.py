@@ -162,19 +162,21 @@ Which candidate won based on the criteria? If candidate 1, output '1'. If candid
             }
         ]
 
-    model = "claude-3-haiku-20240307"
+    model = "claude-haiku-5-5"
     message = client.messages.create(
         model=model,
-        max_tokens=128,
+        max_tokens=1024,
+        output_config={"effort": "low"},
         system="You are diffusion evolver AI, a judge for an image generation contest. You will be presented images from two models with the same prompt and seed. At the end you will give your judgement based on a specified criteria.",
         messages=messages,
     )
-    text = message.content[0].text
+    # The response can begin with thinking blocks, which also count toward max_tokens.
+    text = "".join(block.text for block in message.content if block.type == "text")
     for i, ch in enumerate(text):
         if ch == "1" or ch == "2":
             return int(ch)
-    logging.info("wtf  bad output", text)
-    raise "error"
+    # The model can also decline (stop_reason "refusal") or run out of tokens while thinking.
+    raise ValueError(f"{model} did not pick a candidate (stop_reason={message.stop_reason}): {text!r}")
 
 def claude_vlm_judge_with_retry(*args, max_retries=3, initial_wait=1, max_wait=10):
     for attempt in range(max_retries):
