@@ -10,17 +10,19 @@ import random
 import torch
 import uuid
 
-from transformers import CLIPTextModelWithProjection, CLIPTokenizer, T5EncoderModel, T5TokenizerFast
+from transformers import CLIPTextModelWithProjection, CLIPTokenizer
+from transformers.utils import is_kernels_available
 
 from PIL import Image
 from dataclasses import dataclass
 from diffusers import StableDiffusion3Pipeline
-from huggingface_hub import hf_hub_download
 from io import BytesIO
 from pathlib import Path
 from tqdm.asyncio import tqdm
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+SD3_MODEL_ID = "stabilityai/stable-diffusion-3-medium-diffusers"
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description="Evolutionary merge")
@@ -36,6 +38,8 @@ def parse_arguments():
     parser.add_argument('-eval_file', dest='eval_file', type=str, default='evals.txt', help='A txt file containing a newline delimited list of prompts to evaluation against')
     parser.add_argument('-eval_samples', dest='eval_samples', type=int, default=2, help='The number of samples to evaluate between candidates')
     parser.add_argument('-device', dest='device', type=str, default="cuda:0", help='The device to run on')
+    parser.add_argument('--use-hub-kernels', action='store_true',
+                        help='Allow Transformers to download and use Hugging Face Hub kernels for both CLIP encoders')
     parser.add_argument('-reintroduction_threshold', dest='reintroduction_threshold', type=float, default=0, help='The chance to reintroduce an initial model back into the elite population. Can help with solution diversity.')
     parser.add_argument('-vlm', dest='vlm', type=str, default="claude", help='The vlm to use. claude or llava')
     parser.add_argument('-append_prompt', dest='append_prompt', type=str, default="", help='Appends to the prompt')
@@ -50,7 +54,10 @@ def parse_arguments():
     parser.add_argument("-resize_height", dest='resize_height', type=int, default=512, help='Height to resize diffusion samples before sending to the VLM')
     parser.add_argument("-vae", dest='vae', type=str, default=None, help='Custom VAE to use during sampling')
     parser.add_argument("-perturb_seed_population", dest='perturb_seed_population', type=int, default=0, help='Build this many children of the seed population')
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.use_hub_kernels and not is_kernels_available():
+        parser.error("--use-hub-kernels requires the compatible kernels package in requirements-torch216.txt")
+    return args
 
 def generate_images(file_path, evals, device, cache, settings):
     if file_path in cache:
@@ -59,15 +66,16 @@ def generate_images(file_path, evals, device, cache, settings):
     logging.info(f"Loading {file_path}")
 
     dtype = torch.bfloat16
-    model_id = "stabilityai/stable-diffusion-3-medium-diffusers"
-
     pipe = StableDiffusion3Pipeline.from_single_file(file_path, text_encoder = None, text_encoder_2 = None, text_encoder_3 = None, device=device)
-    pipe.text_encoder = CLIPTextModelWithProjection.from_pretrained(model_id, subfolder="text_encoder")
-    pipe.text_encoder_2 = CLIPTextModelWithProjection.from_pretrained(model_id, subfolder="text_encoder_2")
-    #pipe.text_encoder_3 = T5EncoderModel.from_pretrained(model_id, subfolder="text_encoder_3")
-    pipe.tokenizer = CLIPTokenizer.from_pretrained(model_id, subfolder="tokenizer")
-    pipe.tokenizer_2 = CLIPTokenizer.from_pretrained(model_id, subfolder="tokenizer_2")
-    #pipe.tokenizer_3 = T5TokenizerFast.from_pretrained(model_id, subfolder="tokenizer_3")
+    # Transformers 5.25+ otherwise enables Hub kernels during from_pretrained.
+    pipe.text_encoder = CLIPTextModelWithProjection.from_pretrained(
+        SD3_MODEL_ID, subfolder="text_encoder", use_kernels=settings.use_hub_kernels
+    )
+    pipe.text_encoder_2 = CLIPTextModelWithProjection.from_pretrained(
+        SD3_MODEL_ID, subfolder="text_encoder_2", use_kernels=settings.use_hub_kernels
+    )
+    pipe.tokenizer = CLIPTokenizer.from_pretrained(SD3_MODEL_ID, subfolder="tokenizer")
+    pipe.tokenizer_2 = CLIPTokenizer.from_pretrained(SD3_MODEL_ID, subfolder="tokenizer_2")
     pipe = pipe.to(dtype).to(device)
 
     for i, evl in enumerate(evals):
@@ -168,19 +176,21 @@ Which candidate won based on the criteria? If candidate 1, output '1'. If candid
             }
         ]
 
-    model = "claude-3-haiku-20240307"
+    model = "claude-haiku-5-5"
     message = client.messages.create(
         model=model,
-        max_tokens=128,
+        max_tokens=1024,
+        output_config={"effort": "low"},
         system="You are diffusion evolver AI, a judge for an image generation contest. You will be presented images from two models with the same prompt and seed. At the end you will give your judgement based on a specified criteria.",
         messages=messages,
     )
-    text = message.content[0].text
+    # The response can begin with thinking blocks, which also count toward max_tokens.
+    text = "".join(block.text for block in message.content if block.type == "text")
     for i, ch in enumerate(text):
         if ch == "1" or ch == "2":
             return int(ch)
-    logging.info("wtf  bad output", text)
-    raise "error"
+    # The model can also decline (stop_reason "refusal") or run out of tokens while thinking.
+    raise ValueError(f"{model} did not pick a candidate (stop_reason={message.stop_reason}): {text!r}")
 
 def claude_vlm_judge_with_retry(*args, max_retries=3, initial_wait=1, max_wait=10):
     for attempt in range(max_retries):
@@ -293,6 +303,7 @@ class DiffusionSettings:
     resize_height: int
     scheduler: str
     vae: str
+    use_hub_kernels: bool = False
 
 async def main():
     # Parse command-line arguments
@@ -313,7 +324,8 @@ async def main():
             resize_width = args.resize_width,
             width = args.width,
             vae = args.vae,
-            scheduler = args.scheduler
+            scheduler = args.scheduler,
+            use_hub_kernels = args.use_hub_kernels
     )
     initial_population = evolve.load_candidates(args.model_list)
     initial_populiation_count = len(initial_population)
