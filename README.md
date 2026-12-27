@@ -27,7 +27,8 @@ and on Civit.ai [https://civitai.com/user/chandro/models](https://civitai.com/us
 
 1. Clone the repository:
    ```
-   git clone 
+   git clone https://github.com/255BITS/diffusion-evolver.git
+   cd diffusion-evolver
    ```
 
 2. Install the required dependencies:
@@ -35,9 +36,45 @@ and on Civit.ai [https://civitai.com/user/chandro/models](https://civitai.com/us
    pip install -r requirements.txt
    ```
 
-3. Set up the necessary API credentials:
+3. If using the Claude judge, set up API credentials:
    - Obtain an API key from Anthropic.
    - Set the `ANTHROPIC_API_KEY` environment variable with your API key.
+
+### Testing the PyTorch 2.16 upgrade
+
+`requirements.txt` keeps PyTorch 2.15 and Transformers 5.24 as the default.
+To try PyTorch 2.16 and Transformers 5.27 with their matching CUDA packages,
+use a separate environment on Linux x86-64. Both environments share
+`requirements-common.txt`.
+
+```sh
+python3 -m venv .venv-torch216
+source .venv-torch216/bin/activate
+python -m pip install -r requirements-torch216.txt
+python -m pip check
+HF_HUB_OFFLINE=1 python -m unittest discover -s tests -v
+```
+
+The CPU tests use tiny, randomly initialized SDXL and SD3 models and local
+CLIP weights. They require no checkpoints, model downloads, or judge credentials.
+
+Before making the upgrade the default, run the following check on an NVIDIA GPU
+with native bfloat16 support. Supply local checkpoints and cache the pipeline
+configs, tokenizers, and SD3 CLIP weights in advance.
+
+```sh
+python -m scripts.check_cuda /path/to/sdxl.safetensors /path/to/sd3.safetensors
+```
+
+The check renders one fixed-seed image per pipeline offline, without a judge.
+Inspect the PNGs under `cuda-samples-*/` and compare them with the same check
+in the default environment. Then verify a short evolution cycle for each model
+family with your chosen judge. The Claude judge makes paid API calls.
+
+SD3 uses the built-in PyTorch implementations for both CLIP text encoders by
+default. In the candidate environment, `sd3-evolve.py --use-hub-kernels` allows
+Transformers to download and run additional kernels from the Hugging Face Hub.
+This option is independent of the model weights and tokenizer downloads.
 
 ## System requirements
 
