@@ -1,0 +1,15 @@
+# Opt-in PyTorch 2.16 and Transformers 5.27 environment for NVIDIA validation
+-r requirements-common.txt
+
+cuda-bindings==13.5.1
+cuda-pathfinder==1.10.0
+kernels==0.19.3
+nvidia-cublas==13.4.3.11
+nvidia-cudnn-cu13==9.28.1.4
+nvidia-cusparselt-cu13==0.8.1.post1
+nvidia-nccl-cu13==2.32.3
+nvidia-nvjitlink==13.5.79
+nvidia-nvshmem-cu13==3.8.0
+tomlkit==0.15.3
+torch==2.16.0
+transformers==5.27.1
